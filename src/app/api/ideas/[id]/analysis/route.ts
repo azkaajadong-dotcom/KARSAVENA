@@ -1,4 +1,5 @@
 import { requireAuthenticatedUser } from "@/lib/auth/session";
+import { enforceAiRateLimit } from "@/lib/security/rate-limit";
 import { jsonOk, withErrorHandling } from "@/lib/api/handler";
 import { toPaginationMeta } from "@/lib/api/pagination";
 import { parseInput, parseSearchParams, parseUuidParam } from "@/lib/validation/parse";
@@ -72,6 +73,7 @@ export const POST = withErrorHandling(
     const idempotencyKey = parseInput(idempotencyKeySchema, rawKey);
 
     const body = await parseOptionalBody(request);
+    await enforceAiRateLimit(supabase);
     const result = await analyseIdea(supabase, user, ideaId, {
       ideaVersionId: body.ideaVersionId,
       idempotencyKey,

@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  pageParamSchema,
+  pageSizeParamSchema,
+} from "@/lib/api/pagination";
+
+export { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE };
 import { textSchema } from "@/schemas/common.schema";
 
 /**
@@ -20,9 +28,6 @@ export type ProjectSortField = (typeof PROJECT_SORT_FIELDS)[number];
 
 export const PROJECT_SORT_ORDERS = ["asc", "desc"] as const;
 export type ProjectSortOrder = (typeof PROJECT_SORT_ORDERS)[number];
-
-export const DEFAULT_PAGE_SIZE = 20;
-export const MAX_PAGE_SIZE = 100;
 
 const descriptionSchema = z
   .string()
@@ -54,13 +59,8 @@ export const updateProjectSchema = z
 
 export const listProjectsQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_PAGE_SIZE)
-      .default(DEFAULT_PAGE_SIZE),
+    page: pageParamSchema,
+    pageSize: pageSizeParamSchema,
     status: z.enum(PROJECT_STATUSES).optional(),
     sort: z.enum(PROJECT_SORT_FIELDS).default("updated_at"),
     order: z.enum(PROJECT_SORT_ORDERS).default("desc"),

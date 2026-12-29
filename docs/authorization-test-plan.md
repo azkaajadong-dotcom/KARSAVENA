@@ -112,3 +112,20 @@ pnpm db:start
 pnpm db:reset
 pnpm test:db:required
 ```
+
+
+## Phase P additions (migration 0037)
+
+| Rule | Enforcement | Automated test |
+|---|---|---|
+| Only owner/admin manage membership; targets strictly below actor; assignable roles strictly below actor (never owner); no self-modification; inviter = session user; membership identity/inviter immutable | `project_members_enforce_management` trigger + `project_members_*` RLS policies | ✅ `api-authorization-hardening.test.ts` (direct SQL as authenticated), `api.test.ts` role hierarchy |
+| Creator/collector/decider attribution = session user on insert and immutable on update (ideas, references, evaluation criteria, evaluations, evidence, assumptions, blueprints, decisions) | `protect_attribution` triggers | ✅ `api-authorization-hardening.test.ts` |
+| Reference approval metadata requires approved status; approver = session user | `validate_reference_links` | ✅ `api-approval-integrity.test.ts`, `api-authorization-hardening.test.ts` |
+| Idea `current_version` managed by content versioning; legacy analysis columns frozen for session callers | `ideas_verify_versioning` trigger | ✅ `api-authorization-hardening.test.ts` |
+| Extracted element source reference immutable | `protect_content_provenance` (includes `reference_id`) | ✅ `api-authorization-hardening.test.ts` |
+| Idea hard deletion owner-only (DB policy) | `ideas_delete_owner` policy | ✅ `api-authorization-hardening.test.ts` (direct delete filtered to 0 rows; API 403 for editor) |
+| `idea_analyses` insert only via `persist_idea_analysis` RPC (permission + links re-checked; created_by = auth.uid()) | grant revoke + RPC | ✅ `api-authorization-hardening.test.ts`, `api-idea-analysis.test.ts` |
+| HTTP rate limits: auth per-IP + per-account; AI per session user (DB-derived); 429 + Retry-After; concurrency safe; users isolated | `consume_http_rate_limit` RPC + route enforcement | ✅ `http-rate-limit-db.test.ts`, `api-rate-limiting.test.ts` |
+| Out-of-range pagination returns an empty page with the accurate filtered total | `executePagedQuery` + shared query schemas | ✅ `api-pagination.test.ts`, `assistant-repository.test.ts` |
+| Security headers + login redirect restricted to same-origin relative paths | `next.config.ts`; login page guard | ✅ `api-pagination.test.ts` (headers); code guard |
+| Anonymous AI requests rejected before limiter; non-members 404 on project resources | session + authorization helpers | ✅ `product-journey.test.ts` |

@@ -25,17 +25,29 @@ import type { AiTask } from "@/lib/nexrouter/config";
 /** Default task -> tier mapping (configurable at the routing level only). */
 export const TASK_TIER_MAP: Record<AiTask, TaskTier> = {
   idea_analysis: "balanced",
+  problem_identification: "balanced",
+  idea_dna: "balanced",
   reference_extraction: "balanced",
+  reference_discovery: "balanced",
+  element_transformation: "balanced",
   concept_generation: "balanced",
   concept_comparison: "balanced",
+  blueprint_generation: "balanced",
+  evaluation_suggestion: "balanced",
   assistant: "balanced",
 };
 
 const TASK_ENV_OVERRIDE: Record<AiTask, keyof ReturnType<typeof getServerEnv>> = {
   idea_analysis: "NEXROUTER_MODEL_IDEA_ANALYSIS",
+  problem_identification: "NEXROUTER_MODEL_PROBLEM_IDENTIFICATION",
+  idea_dna: "NEXROUTER_MODEL_IDEA_DNA",
   reference_extraction: "NEXROUTER_MODEL_REFERENCE_EXTRACTION",
+  reference_discovery: "NEXROUTER_MODEL_REFERENCE_DISCOVERY",
+  element_transformation: "NEXROUTER_MODEL_ELEMENT_TRANSFORMATION",
   concept_generation: "NEXROUTER_MODEL_CONCEPT_GENERATION",
   concept_comparison: "NEXROUTER_MODEL_CONCEPT_COMPARISON",
+  blueprint_generation: "NEXROUTER_MODEL_BLUEPRINT_GENERATION",
+  evaluation_suggestion: "NEXROUTER_MODEL_EVALUATION_SUGGESTION",
   assistant: "NEXROUTER_MODEL_ASSISTANT",
 };
 

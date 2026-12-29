@@ -205,11 +205,11 @@ describeDb("database schema, triggers and RLS", () => {
 
   it("rejects references without real source information", async () => {
     await expect(
-      asUser(ownerId, "insert into public.references (project_id, title, source_type) values ($1, 'Unsourced', 'article')", [projectId]),
+      asUser(ownerId, "insert into public.references (project_id, title, source_type, created_by) values ($1, 'Unsourced', 'article', $2)", [projectId, ownerId]),
     ).rejects.toThrow(/references_has_source_info/);
 
     await expect(
-      asUser(ownerId, "insert into public.references (project_id, title, source_type, source_url) values ($1, 'Bad URL', 'article', 'javascript:alert(1)')", [projectId]),
+      asUser(ownerId, "insert into public.references (project_id, title, source_type, source_url, created_by) values ($1, 'Bad URL', 'article', 'javascript:alert(1)', $2)", [projectId, ownerId]),
     ).rejects.toThrow(/references_url_http_only/);
   });
 
@@ -226,15 +226,21 @@ describeDb("database schema, triggers and RLS", () => {
       ownerId,
     ]);
 
-    // Correct project succeeds.
-    await asUser(ownerId, "insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'Idea node', 'ideas', $2)", [
+    // Lineage tables are read-only for authenticated clients (migration 0034);
+    // the validation triggers still fire for privileged connections.
+    await expect(
+      asUser(ownerId, "insert into public.lineage_nodes (project_id, node_type, label) values ($1, 'RAW_IDEA', 'blocked')", [projectId]),
+    ).rejects.toThrow(/permission denied for table lineage_nodes/);
+
+    // Correct project succeeds (admin connection, trigger still applies).
+    await admin.query("insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'Idea node', 'ideas', $2)", [
       projectId,
       ideaId,
     ]);
 
     // Cross-project reference is rejected by trigger.
     await expect(
-      asUser(ownerId, "insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'Wrong project', 'ideas', $2)", [
+      admin.query("insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'Wrong project', 'ideas', $2)", [
         otherProjectId,
         ideaId,
       ]),
@@ -249,11 +255,11 @@ describeDb("database schema, triggers and RLS", () => {
     ]);
     const nodeA = randomUUID();
     const nodeB = randomUUID();
-    await asUser(ownerId, "insert into public.lineage_nodes (id, project_id, node_type, label) values ($1, $2, 'RAW_IDEA', 'A')", [nodeA, projectId]);
-    await asUser(ownerId, "insert into public.lineage_nodes (id, project_id, node_type, label) values ($1, $2, 'CONCEPT', 'B')", [nodeB, secondProjectId]);
+    await admin.query("insert into public.lineage_nodes (id, project_id, node_type, label) values ($1, $2, 'RAW_IDEA', 'A')", [nodeA, projectId]);
+    await admin.query("insert into public.lineage_nodes (id, project_id, node_type, label) values ($1, $2, 'CONCEPT', 'B')", [nodeB, secondProjectId]);
 
     await expect(
-      asUser(ownerId, "insert into public.lineage_edges (project_id, source_node_id, target_node_id, edge_type) values ($1, $2, $3, 'TRANSFORMED_INTO')", [
+      admin.query("insert into public.lineage_edges (project_id, source_node_id, target_node_id, edge_type) values ($1, $2, $3, 'TRANSFORMED_INTO')", [
         projectId,
         nodeA,
         nodeB,
@@ -263,7 +269,7 @@ describeDb("database schema, triggers and RLS", () => {
 
   it("prevents AI predictions from being recorded as verified facts", async () => {
     await expect(
-      asUser(ownerId, "insert into public.evaluations (project_id, evaluation_type, data_classification, title, content, source_model) values ($1, 'feasibility', 'verified_fact', 'Bad', 'AI said so', 'some-model')", [projectId]),
+      asUser(ownerId, "insert into public.evaluations (project_id, created_by, evaluation_type, data_classification, title, content, source_model) values ($1, $2, 'feasibility', 'verified_fact', 'Bad', 'AI said so', 'some-model')", [projectId, ownerId]),
     ).rejects.toThrow(/evaluations_ai_not_verified/);
   });
 
@@ -370,16 +376,25 @@ describeDb("database schema verification", () => {
       "ai_idempotency_keys",
       "ai_quota_reservations",
       "ai_usage_logs",
+      "assistant_queries",
+      "assumptions",
       "blueprints",
       "comments",
       "concept_branches",
+      "concept_generation_runs",
       "concept_selections",
       "concepts",
+      "content_approvals",
       "decisions",
+      "element_transformation_runs",
+      "evaluation_criteria",
+      "evaluation_suggestion_runs",
       "evaluations",
       "evidence_records",
       "extracted_elements",
+      "http_rate_limit_events",
       "idea_analyses",
+      "idea_analysis_reviews",
       "idea_versions",
       "ideas",
       "lineage_edges",
@@ -387,6 +402,9 @@ describeDb("database schema verification", () => {
       "profiles",
       "project_members",
       "projects",
+      "reference_discovery_runs",
+      "reference_extractions",
+      "reference_suggestions",
       "references",
     ]);
   });
@@ -400,8 +418,14 @@ describeDb("database schema verification", () => {
        order by c.relname`,
     );
     // 18 original + concept_selections (0013) + ai_quota_reservations (0014)
-    // + ai_idempotency_keys (0015) + idea_analyses (0018).
-    expect(result.rows).toHaveLength(22);
+    // + ai_idempotency_keys (0015) + idea_analyses (0018)
+    // + idea_analysis_reviews (0022) + concept_generation_runs (0023)
+    // + assistant_queries (0024) + reference_extractions /
+    // reference_discovery_runs / reference_suggestions /
+    // element_transformation_runs (0025) + evaluation_criteria + assumptions
+    // (0026) + content_approvals (0031) + evaluation_suggestion_runs (0033)
+    // + http_rate_limit_events (0036).
+    expect(result.rows).toHaveLength(34);
     for (const row of result.rows) {
       expect(row.relrowsecurity, `${row.relname} RLS enabled`).toBe(true);
       expect(row.relforcerowsecurity, `${row.relname} RLS forced`).toBe(true);
@@ -421,7 +445,7 @@ describeDb("database schema verification", () => {
     const result = await admin.query<{ tablename: string }>(
       "select distinct tablename from pg_policies where schemaname = 'public'",
     );
-    expect(result.rows).toHaveLength(22);
+    expect(result.rows).toHaveLength(34);
   });
 
   it("marks every SECURITY DEFINER function with a fixed search_path", async () => {
@@ -517,7 +541,7 @@ describeDb("database trigger regressions", () => {
     const versionId = version[0]?.id;
     expect(versionId).toBeTruthy();
     const nodeId = randomUUID();
-    await asUser(ownerId, "insert into public.lineage_nodes (id, project_id, node_type, label, ref_table, ref_id) values ($1, $2, 'RAW_IDEA', 'v1', 'idea_versions', $3)", [nodeId, projectId, versionId]);
+    await admin.query("insert into public.lineage_nodes (id, project_id, node_type, label, ref_table, ref_id) values ($1, $2, 'RAW_IDEA', 'v1', 'idea_versions', $3)", [nodeId, projectId, versionId]);
     const rows = await asUser(ownerId, "select id from public.lineage_nodes where id = $1", [nodeId]);
     expect(rows).toHaveLength(1);
   });
@@ -526,30 +550,35 @@ describeDb("database trigger regressions", () => {
     const ideaInB = randomUUID();
     await asUser(ownerId, "insert into public.ideas (id, project_id, created_by, title, raw_idea) values ($1, $2, $3, 'Other', 'raw')", [ideaInB, otherProjectId, ownerId]);
     await expect(
-      asUser(ownerId, "insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'cross', 'ideas', $2)", [projectId, ideaInB]),
+      admin.query("insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'cross', 'ideas', $2)", [projectId, ideaInB]),
     ).rejects.toThrow(/not available in this project/);
     await expect(
-      asUser(ownerId, "insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'missing', 'ideas', $2)", [projectId, randomUUID()]),
+      admin.query("insert into public.lineage_nodes (project_id, node_type, label, ref_table, ref_id) values ($1, 'RAW_IDEA', 'missing', 'ideas', $2)", [projectId, randomUUID()]),
     ).rejects.toThrow(/not available in this project/);
   });
 
   it("requires AI-suggested lineage nodes to start pending and be approved by a human", async () => {
     // AI suggestion cannot self-approve on insert.
     await expect(
-      asUser(ownerId, "insert into public.lineage_nodes (project_id, node_type, label, origin, approval_status) values ($1, 'CONCEPT', 'ai', 'ai_suggestion', 'approved')", [projectId]),
+      admin.query("insert into public.lineage_nodes (project_id, node_type, label, origin, approval_status) values ($1, 'CONCEPT', 'ai', 'ai_suggestion', 'approved')", [projectId]),
     ).rejects.toThrow(/lineage_nodes_origin_approval/);
 
     const nodeId = randomUUID();
-    await asUser(ownerId, "insert into public.lineage_nodes (id, project_id, node_type, label, origin) values ($1, $2, 'CONCEPT', 'ai pending', 'ai_suggestion')", [nodeId, projectId]);
+    await admin.query("insert into public.lineage_nodes (id, project_id, node_type, label, origin) values ($1, $2, 'CONCEPT', 'ai pending', 'ai_suggestion')", [nodeId, projectId]);
     const pending = await asUser<{ approval_status: string }>(ownerId, "select approval_status from public.lineage_nodes where id = $1", [nodeId]);
     expect(pending[0]?.approval_status).toBe("pending");
 
     // Approval must record approver + timestamp.
     await expect(
-      asUser(ownerId, "update public.lineage_nodes set approval_status = 'approved' where id = $1", [nodeId]),
+      admin.query("update public.lineage_nodes set approval_status = 'approved' where id = $1", [nodeId]),
     ).rejects.toThrow(/lineage_nodes_origin_approval/);
 
-    await asUser(ownerId, "update public.lineage_nodes set approval_status = 'approved', approved_by = $1, approved_at = now() where id = $2", [ownerId, nodeId]);
+    // Authenticated clients can no longer approve lineage nodes directly.
+    await expect(
+      asUser(ownerId, "update public.lineage_nodes set approval_status = 'approved', approved_by = $1, approved_at = now() where id = $2", [ownerId, nodeId]),
+    ).rejects.toThrow(/permission denied for table lineage_nodes/);
+
+    await admin.query("update public.lineage_nodes set approval_status = 'approved', approved_by = $1, approved_at = now() where id = $2", [ownerId, nodeId]);
     const approved = await asUser<{ approval_status: string }>(ownerId, "select approval_status from public.lineage_nodes where id = $1", [nodeId]);
     expect(approved[0]?.approval_status).toBe("approved");
   });
@@ -567,15 +596,30 @@ describeDb("database trigger regressions", () => {
     expect(rows[0]?.id).toBe(newProjectId);
   });
 
-  it("keeps activity logs append-only for authenticated users", async () => {
-    const logId = randomUUID();
-    await asUser(ownerId, "insert into public.activity_logs (id, project_id, actor_id, action) values ($1, $2, $3, 'project.created')", [logId, projectId, ownerId]);
+  it("keeps activity logs append-only and only trigger-writable for authenticated users", async () => {
+    // Since migration 0028 activity rows are written only by SECURITY DEFINER
+    // triggers on real actions: an authenticated client can neither insert a
+    // fabricated entry nor attribute one to another actor.
+    await expect(
+      asUser(ownerId, "insert into public.activity_logs (id, project_id, actor_id, action) values ($1, $2, $3, 'project.created')", [randomUUID(), projectId, ownerId]),
+    ).rejects.toThrow(/permission denied for table activity_logs/);
 
-    // No UPDATE/DELETE policy exists, so the rows are filtered out (0 rows).
-    const updated = await asUser(ownerId, "update public.activity_logs set action = 'tampered' where id = $1 returning id", [logId]);
-    expect(updated).toHaveLength(0);
-    const deleted = await asUser(ownerId, "delete from public.activity_logs where id = $1 returning id", [logId]);
-    expect(deleted).toHaveLength(0);
+    // A real action above (project creation in beforeAll) was recorded by trigger.
+    const written = await admin.query<{ id: string; actor_id: string; action: string }>(
+      "select id, actor_id, action from public.activity_logs where project_id = $1 and action = 'project.created' limit 1",
+      [projectId],
+    );
+    expect(written.rows[0]).toMatchObject({ actor_id: ownerId, action: "project.created" });
+    const logId = written.rows[0]!.id;
+
+    // UPDATE/DELETE privileges are revoked from authenticated entirely
+    // (migration 0028), so tampering is refused at the privilege layer.
+    await expect(
+      asUser(ownerId, "update public.activity_logs set action = 'tampered' where id = $1 returning id", [logId]),
+    ).rejects.toThrow(/permission denied for table activity_logs/);
+    await expect(
+      asUser(ownerId, "delete from public.activity_logs where id = $1 returning id", [logId]),
+    ).rejects.toThrow(/permission denied for table activity_logs/);
 
     const still = await asUser<{ action: string }>(ownerId, "select action from public.activity_logs where id = $1", [logId]);
     expect(still[0]?.action).toBe("project.created");
@@ -615,6 +659,53 @@ describeDb("security hardening verification", () => {
       expect(row.anon_exec, `${row.proname} anon execute`).toBe(false);
       expect(row.auth_exec, `${row.proname} authenticated execute`).toBe(false);
     }
+  });
+
+  it("keeps trigger-only SECURITY DEFINER helpers non-executable by authenticated users", async () => {
+    // Regression for migration 0030: ensure_* lineage helpers bypass RLS and
+    // must not be callable through the Data API RPC interface.
+    const result = await admin.query<{ proname: string; auth_exec: boolean }>(
+      `select p.proname,
+              has_function_privilege('authenticated', p.oid, 'execute') as auth_exec
+       from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public'
+         and p.proname in ('ensure_concept_lineage_node', 'ensure_idea_version_lineage_node', 'record_activity')
+         and p.prorettype <> 'trigger'::regtype`,
+    );
+    expect(result.rows.length).toBe(3);
+    for (const row of result.rows) {
+      expect(row.auth_exec, `${row.proname} authenticated execute`).toBe(false);
+    }
+  });
+
+  it("only exposes the intended SECURITY DEFINER RPCs to authenticated users", async () => {
+    const result = await admin.query<{ proname: string }>(
+      `select p.proname
+       from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.prosecdef and p.prorettype <> 'trigger'::regtype
+         and has_function_privilege('authenticated', p.oid, 'execute')
+       order by p.proname`,
+    );
+    expect(result.rows.map((r) => r.proname)).toEqual([
+      "begin_ai_idempotency",
+      "complete_ai_quota",
+      "consume_ai_quota",
+      "consume_http_rate_limit",
+      "finish_ai_idempotency",
+      "persist_concept_generation",
+      "persist_element_transformation_run",
+      "persist_evaluation_suggestions",
+      "persist_idea_analysis",
+      "persist_reference_extraction",
+      "persist_reference_suggestions",
+      "project_activity_summary",
+      "project_contributors",
+      "review_content_approval",
+      "review_idea_analysis",
+      "submit_assistant_query",
+    ]);
   });
 
   it("revokes EXECUTE on private helpers from anon; only RLS-facing helpers are executable by authenticated", async () => {
@@ -748,5 +839,105 @@ describeDb("phase 3B integrity triggers", () => {
     await expect(
       asUser(ownerId, "insert into public.references (project_id, title, source_type, source_url, origin, status, approved_at, created_by) values ($1, 'AI', 'web', 'https://example.org', 'ai_suggestion', 'approved', now(), $2)", [projectId, ownerId]),
     ).rejects.toThrow(/cannot be approved without a human approver/);
+  });
+});
+
+describeDb("least-privilege table grants (migration 0020)", () => {
+  const admin = new Client({ connectionString: TEST_DATABASE_URL });
+
+  beforeAll(async () => {
+    await admin.connect();
+  });
+
+  afterAll(async () => {
+    await admin.end();
+  });
+
+  it("never grants TRUNCATE, REFERENCES or TRIGGER on public tables to authenticated", async () => {
+    const result = await admin.query<{ relname: string; trunc: boolean; refs: boolean; trg: boolean }>(
+      `select c.relname,
+              has_table_privilege('authenticated', c.oid, 'TRUNCATE') as trunc,
+              has_table_privilege('authenticated', c.oid, 'REFERENCES') as refs,
+              has_table_privilege('authenticated', c.oid, 'TRIGGER') as trg
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind = 'r'`,
+    );
+    expect(result.rows.length).toBeGreaterThan(0);
+    for (const row of result.rows) {
+      expect(row.trunc, `${row.relname} TRUNCATE`).toBe(false);
+      expect(row.refs, `${row.relname} REFERENCES`).toBe(false);
+      expect(row.trg, `${row.relname} TRIGGER`).toBe(false);
+    }
+  });
+
+  it("restricts the immutable and service-owned ledgers to their intended grants", async () => {
+    const result = await admin.query<{
+      relname: string;
+      sel: boolean;
+      ins: boolean;
+      upd: boolean;
+      del: boolean;
+    }>(
+      `select c.relname,
+              has_table_privilege('authenticated', c.oid, 'SELECT') as sel,
+              has_table_privilege('authenticated', c.oid, 'INSERT') as ins,
+              has_table_privilege('authenticated', c.oid, 'UPDATE') as upd,
+              has_table_privilege('authenticated', c.oid, 'DELETE') as del
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind = 'r'
+         and c.relname in ('idea_analyses', 'concept_selections', 'ai_quota_reservations', 'ai_idempotency_keys', 'ai_usage_logs', 'concept_generation_runs', 'assistant_queries', 'reference_extractions', 'reference_discovery_runs', 'reference_suggestions', 'element_transformation_runs', 'activity_logs', 'content_approvals', 'idea_analysis_reviews', 'evaluation_suggestion_runs', 'lineage_nodes', 'lineage_edges')
+       order by c.relname`,
+    );
+    const byName = new Map(result.rows.map((r) => [r.relname, r]));
+    // concept_selections: read + append only (the trigger validates the acting
+    // user; immutable, no UPDATE/DELETE).
+    for (const name of ["concept_selections"]) {
+      expect(byName.get(name)).toMatchObject({ sel: true, ins: true, upd: false, del: false });
+    }
+    // Service-owned ledgers: SELECT only; writes happen via SECURITY DEFINER
+    // RPCs / service role. idea_analyses moved here in 0037 (persist_idea_analysis).
+    for (const name of [
+      "ai_quota_reservations",
+      "ai_idempotency_keys",
+      "ai_usage_logs",
+      "concept_generation_runs",
+      "assistant_queries",
+      "reference_extractions",
+      "reference_discovery_runs",
+      "reference_suggestions",
+      "element_transformation_runs",
+      "activity_logs",
+      "content_approvals",
+      "idea_analysis_reviews",
+      "evaluation_suggestion_runs",
+      "lineage_nodes",
+      "lineage_edges",
+      "idea_analyses",
+    ]) {
+      expect(byName.get(name)).toMatchObject({ sel: true, ins: false, upd: false, del: false });
+    }
+  });
+
+  it("authenticated cannot TRUNCATE idea_analyses or tamper with it by UPDATE/DELETE", async () => {
+    // RLS-independent check: the privilege itself is absent, so an attempt
+    // fails with a permission error even before any policy is evaluated.
+    // Each statement runs in its own transaction (a failed TRUNCATE aborts
+    // the enclosing transaction).
+    for (const sql of [
+      "truncate public.idea_analyses",
+      "update public.idea_analyses set validation_status = 'schema_validated'",
+      "delete from public.idea_analyses",
+    ]) {
+      const client = new Client({ connectionString: TEST_DATABASE_URL });
+      await client.connect();
+      try {
+        await client.query("begin");
+        await client.query("set local role authenticated");
+        await expect(client.query(sql), sql).rejects.toThrow(/permission denied/i);
+      } finally {
+        await client.query("rollback").catch(() => {});
+        await client.end();
+      }
+    }
   });
 });

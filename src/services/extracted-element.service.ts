@@ -3,17 +3,20 @@ import type { User } from "@supabase/supabase-js";
 import type { AppSupabaseClient } from "@/lib/supabase/server";
 import { requireProjectPermission } from "@/lib/auth/authorization";
 import { notFound } from "@/lib/errors/app-error";
+import { translateIntegrityError } from "@/lib/errors/database";
 import { findReferenceById } from "@/repositories/reference.repository";
 import {
   deleteExtractedElementById,
   findExtractedElementById,
   insertExtractedElement,
+  listElementsForProject,
   listElementsForReference,
   updateExtractedElementById,
 } from "@/repositories/extracted-element.repository";
 import type {
   CreateExtractedElementInput,
   ListElementsQuery,
+  ListProjectElementsQuery,
   UpdateExtractedElementInput,
 } from "@/schemas/extracted-element.schema";
 import type {
@@ -41,6 +44,16 @@ export async function listReferenceElements(
   if (!reference) throw notFound("Reference");
   await requireProjectPermission(supabase, user, reference.projectId, "content:read");
   return listElementsForReference(supabase, referenceId, query);
+}
+
+export async function listProjectElements(
+  supabase: AppSupabaseClient,
+  user: User,
+  projectId: string,
+  query: ListProjectElementsQuery,
+): Promise<ExtractedElementListResult> {
+  await requireProjectPermission(supabase, user, projectId, "content:read");
+  return listElementsForProject(supabase, projectId, query);
 }
 
 export async function createExtractedElement(
@@ -91,9 +104,13 @@ export async function updateExtractedElement(
   if (input.content !== undefined) patch.content = input.content;
   if (input.rationale !== undefined) patch.rationale = input.rationale;
 
-  const updated = await updateExtractedElementById(supabase, elementId, patch);
-  if (!updated) throw notFound("Extracted element");
-  return updated;
+  try {
+    const updated = await updateExtractedElementById(supabase, elementId, patch);
+    if (!updated) throw notFound("Extracted element");
+    return updated;
+  } catch (error) {
+    throw translateIntegrityError(error);
+  }
 }
 
 export async function deleteExtractedElement(

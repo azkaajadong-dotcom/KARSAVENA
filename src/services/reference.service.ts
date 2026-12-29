@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import type { AppSupabaseClient } from "@/lib/supabase/server";
 import { requireProjectPermission } from "@/lib/auth/authorization";
 import { notFound, validationError } from "@/lib/errors/app-error";
+import { translateIntegrityError } from "@/lib/errors/database";
 import { findIdeaById } from "@/repositories/idea.repository";
 import {
   deleteReferenceById,
@@ -17,6 +18,7 @@ import type {
   UpdateReferenceInput,
 } from "@/schemas/reference.schema";
 import type { Reference, ReferenceListResult } from "@/types/reference";
+import { findReferenceSuggestionsByIds } from "@/repositories/reference-intelligence.repository";
 
 /**
  * Reference service.
@@ -53,6 +55,19 @@ export async function createReference(
     await assertIdeaInProject(supabase, projectId, input.ideaId);
   }
 
+  // A reference created from an AI-suggested lead is still created by a
+  // human with real source information; it is marked origin = 'ai_suggestion'
+  // and stays status = 'suggested' (pending) until an explicit human approval
+  // decision. The suggestion must belong to the same project.
+  let origin: "human" | "ai_suggestion" = "human";
+  if (input.sourceSuggestionId) {
+    const [suggestion] = await findReferenceSuggestionsByIds(supabase, [input.sourceSuggestionId]);
+    if (!suggestion || suggestion.projectId !== projectId) {
+      throw notFound("Reference suggestion");
+    }
+    origin = "ai_suggestion";
+  }
+
   return insertReference(supabase, {
     project_id: projectId,
     idea_id: input.ideaId ?? null,
@@ -65,6 +80,8 @@ export async function createReference(
     published_at: input.publishedAt ?? null,
     summary: input.summary ?? null,
     relevance_explanation: input.relevanceExplanation ?? null,
+    source_suggestion_id: input.sourceSuggestionId ?? null,
+    origin,
   });
 }
 
@@ -137,9 +154,13 @@ export async function updateReference(
   }
   if (input.ideaId !== undefined) patch.idea_id = input.ideaId;
 
-  const updated = await updateReferenceById(supabase, referenceId, patch);
-  if (!updated) throw notFound("Reference");
-  return updated;
+  try {
+    const updated = await updateReferenceById(supabase, referenceId, patch);
+    if (!updated) throw notFound("Reference");
+    return updated;
+  } catch (error) {
+    throw translateIntegrityError(error);
+  }
 }
 
 /**
@@ -160,19 +181,23 @@ export async function decideReference(
   if (!reference) throw notFound("Reference");
   await requireProjectPermission(supabase, user, reference.projectId, "content:write");
 
-  const updated = await updateReferenceById(
-    supabase,
-    referenceId,
-    decision === "approve"
-      ? {
-          status: "approved",
-          approved_by: user.id,
-          approved_at: new Date().toISOString(),
-        }
-      : { status: "rejected", approved_by: null, approved_at: null },
-  );
-  if (!updated) throw notFound("Reference");
-  return updated;
+  try {
+    const updated = await updateReferenceById(
+      supabase,
+      referenceId,
+      decision === "approve"
+        ? {
+            status: "approved",
+            approved_by: user.id,
+            approved_at: new Date().toISOString(),
+          }
+        : { status: "rejected", approved_by: null, approved_at: null },
+    );
+    if (!updated) throw notFound("Reference");
+    return updated;
+  } catch (error) {
+    throw translateIntegrityError(error);
+  }
 }
 
 export async function deleteReference(

@@ -4,9 +4,11 @@ import type { Tables, TablesInsert, TablesUpdate } from "@/types/database";
 import type { Concept } from "@/types/concept";
 import type { ListConceptsQuery } from "@/schemas/concept.schema";
 import { databaseError } from "@/lib/errors/database";
+import { executePagedQuery } from "@/lib/api/paged-query";
+
 
 const CONCEPT_COLUMNS =
-  "id, project_id, idea_id, parent_concept_id, created_by, title, description, differences, benefits, limitations, next_steps, status, origin, generation_model, generation_prompt_version, generation_instructions, approved_by, approved_at, created_at, updated_at" as const;
+  "id, project_id, idea_id, parent_concept_id, created_by, title, description, differences, benefits, limitations, next_steps, status, origin, generation_model, generation_prompt_version, generation_instructions, generation_run_id, approved_by, approved_at, created_at, updated_at" as const;
 
 function mapConcept(row: Tables<"concepts">): Concept {
   return {
@@ -26,6 +28,7 @@ function mapConcept(row: Tables<"concepts">): Concept {
     generationModel: row.generation_model,
     generationPromptVersion: row.generation_prompt_version,
     generationInstructions: row.generation_instructions,
+    generationRunId: row.generation_run_id,
     approvedBy: row.approved_by,
     approvedAt: row.approved_at,
     createdAt: row.created_at,
@@ -93,9 +96,6 @@ export async function listConceptsForIdea(
   ideaId: string,
   query: ListConceptsQuery,
 ): Promise<{ concepts: Concept[]; total: number }> {
-  const from = (query.page - 1) * query.pageSize;
-  const to = from + query.pageSize - 1;
-
   let request = supabase
     .from("concepts")
     .select(CONCEPT_COLUMNS, { count: "exact" })
@@ -103,12 +103,13 @@ export async function listConceptsForIdea(
 
   if (query.status) request = request.eq("status", query.status);
 
-  const { data, error, count } = await request
-    .order(query.sort, { ascending: query.order === "asc" })
-    .range(from, to);
-
-  if (error) throw databaseError("concepts.list", error);
-  return { concepts: (data ?? []).map(mapConcept), total: count ?? 0 };
+  const { rows, total } = await executePagedQuery<Tables<"concepts">>(
+    request.order(query.sort, { ascending: query.order === "asc" }),
+    query.page,
+    query.pageSize,
+    "concepts.list",
+  );
+  return { concepts: rows.map(mapConcept), total };
 }
 
 export async function updateConceptById(

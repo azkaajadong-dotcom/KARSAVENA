@@ -4,9 +4,11 @@ import type { Tables, TablesInsert, TablesUpdate } from "@/types/database";
 import type { ExtractedElement } from "@/types/reference";
 import type { ListElementsQuery } from "@/schemas/extracted-element.schema";
 import { databaseError } from "@/lib/errors/database";
+import { executePagedQuery } from "@/lib/api/paged-query";
+
 
 const ELEMENT_COLUMNS =
-  "id, reference_id, project_id, label, element_type, content, rationale, origin, approved_by, approved_at, created_by, created_at, updated_at" as const;
+  "id, reference_id, project_id, label, element_type, content, rationale, source_excerpt, extraction_run_id, origin, approved_by, approved_at, created_by, created_at, updated_at" as const;
 
 function mapElement(row: Tables<"extracted_elements">): ExtractedElement {
   return {
@@ -17,6 +19,8 @@ function mapElement(row: Tables<"extracted_elements">): ExtractedElement {
     elementType: row.element_type,
     content: row.content,
     rationale: row.rationale,
+    sourceExcerpt: row.source_excerpt,
+    extractionRunId: row.extraction_run_id,
     origin: row.origin,
     approvedBy: row.approved_by,
     approvedAt: row.approved_at,
@@ -68,9 +72,6 @@ export async function listElementsForReference(
   referenceId: string,
   query: ListElementsQuery,
 ): Promise<{ elements: ExtractedElement[]; total: number }> {
-  const from = (query.page - 1) * query.pageSize;
-  const to = from + query.pageSize - 1;
-
   let request = supabase
     .from("extracted_elements")
     .select(ELEMENT_COLUMNS, { count: "exact" })
@@ -80,12 +81,44 @@ export async function listElementsForReference(
     request = request.eq("element_type", query.elementType);
   }
 
-  const { data, error, count } = await request
-    .order(query.sort, { ascending: query.order === "asc" })
-    .range(from, to);
+  const { rows, total } = await executePagedQuery<Tables<"extracted_elements">>(
+    request.order(query.sort, { ascending: query.order === "asc" }),
+    query.page,
+    query.pageSize,
+    "extracted_elements.list",
+  );
+  return { elements: rows.map(mapElement), total };
+}
 
-  if (error) throw databaseError("extracted_elements.list", error);
-  return { elements: (data ?? []).map(mapElement), total: count ?? 0 };
+export async function listElementsForProject(
+  supabase: AppSupabaseClient,
+  projectId: string,
+  query: {
+    page: number;
+    pageSize: number;
+    order: "asc" | "desc";
+    elementType?: string;
+    origin?: "human" | "ai_suggestion";
+    /** Only elements usable as generation input: human-created or
+     * human-approved AI-extracted elements. */
+    usableOnly?: boolean;
+  },
+): Promise<{ elements: ExtractedElement[]; total: number }> {
+  let request = supabase
+    .from("extracted_elements")
+    .select(ELEMENT_COLUMNS, { count: "exact" })
+    .eq("project_id", projectId);
+  if (query.elementType) request = request.eq("element_type", query.elementType);
+  if (query.origin) request = request.eq("origin", query.origin);
+  if (query.usableOnly) request = request.or("origin.eq.human,approved_by.not.is.null");
+
+  const { rows, total } = await executePagedQuery<Tables<"extracted_elements">>(
+    request.order("created_at", { ascending: query.order === "asc" }),
+    query.page,
+    query.pageSize,
+    "extracted_elements.list_for_project",
+  );
+  return { elements: rows.map(mapElement), total };
 }
 
 export async function updateExtractedElementById(

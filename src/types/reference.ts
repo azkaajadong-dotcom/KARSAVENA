@@ -18,6 +18,8 @@ export interface Reference {
   relevanceExplanation: string | null;
   status: ReferenceStatus;
   origin: LineageOrigin;
+  /** AI suggestion lead this reference was created from (Phase 4C), if any. */
+  sourceSuggestionId: string | null;
   approvedBy: string | null;
   approvedAt: string | null;
   createdAt: string;
@@ -32,6 +34,10 @@ export interface ExtractedElement {
   elementType: string;
   content: string;
   rationale: string | null;
+  /** Verbatim source passage quoted by the reference (Phase 4C, optional). */
+  sourceExcerpt: string | null;
+  /** Extraction run that produced this element, for AI-extracted elements. */
+  extractionRunId: string | null;
   origin: LineageOrigin;
   approvedBy: string | null;
   approvedAt: string | null;

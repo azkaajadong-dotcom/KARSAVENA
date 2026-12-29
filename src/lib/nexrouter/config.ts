@@ -15,9 +15,15 @@ export const TASK_TIERS: readonly TaskTier[] = ["fast", "balanced", "reasoning"]
 
 export type AiTask =
   | "idea_analysis"
+  | "problem_identification"
+  | "idea_dna"
   | "reference_extraction"
+  | "reference_discovery"
+  | "element_transformation"
   | "concept_generation"
   | "concept_comparison"
+  | "blueprint_generation"
+  | "evaluation_suggestion"
   | "assistant";
 
 export interface NexRouterConfig {

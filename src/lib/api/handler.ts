@@ -13,7 +13,7 @@ export function withErrorHandling<Args extends unknown[]>(
     try {
       return await handler(request, ...args);
     } catch (error) {
-      const { status, body, logError } = toErrorResponse(error);
+      const { status, body, logError, headers } = toErrorResponse(error);
       const level = status >= 500 ? "error" : "warn";
       logger[level]("API request failed", {
         method: request.method,
@@ -24,7 +24,7 @@ export function withErrorHandling<Args extends unknown[]>(
       });
       return NextResponse.json(body, {
         status,
-        headers: { "Cache-Control": "private, no-store" },
+        headers: { "Cache-Control": "private, no-store", ...(headers ?? {}) },
       });
     }
   };

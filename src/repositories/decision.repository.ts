@@ -4,6 +4,8 @@ import type { Tables, TablesInsert } from "@/types/database";
 import type { Decision, ConceptSelection } from "@/types/decision";
 import type { ListDecisionsQuery } from "@/schemas/decision.schema";
 import { databaseError } from "@/lib/errors/database";
+import { executePagedQuery } from "@/lib/api/paged-query";
+
 
 const DECISION_COLUMNS =
   "id, project_id, concept_id, decided_by, title, rationale, outcome, decided_at, created_at" as const;
@@ -87,9 +89,6 @@ export async function listDecisionsForProject(
   projectId: string,
   query: ListDecisionsQuery,
 ): Promise<{ decisions: Decision[]; total: number }> {
-  const from = (query.page - 1) * query.pageSize;
-  const to = from + query.pageSize - 1;
-
   let request = supabase
     .from("decisions")
     .select(DECISION_COLUMNS, { count: "exact" })
@@ -98,12 +97,13 @@ export async function listDecisionsForProject(
   if (query.outcome) request = request.eq("outcome", query.outcome);
   if (query.conceptId) request = request.eq("concept_id", query.conceptId);
 
-  const { data, error, count } = await request
-    .order("decided_at", { ascending: query.order === "asc" })
-    .range(from, to);
-
-  if (error) throw databaseError("decisions.list_for_project", error);
-  return { decisions: (data ?? []).map(mapDecision), total: count ?? 0 };
+  const { rows, total } = await executePagedQuery<Tables<"decisions">>(
+    request.order("decided_at", { ascending: query.order === "asc" }),
+    query.page,
+    query.pageSize,
+    "decisions.list_for_project",
+  );
+  return { decisions: rows.map(mapDecision), total };
 }
 
 export async function insertSelection(

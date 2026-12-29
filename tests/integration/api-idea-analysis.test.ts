@@ -12,6 +12,7 @@ import {
   type TestUser,
 } from "./api-harness";
 import { startMockProvider, validIdeaAnalysisJson, type MockProvider } from "./mock-provider";
+import { withIdeaAnalysisInsertFailure } from "./fault-injection";
 
 /**
  * End-to-end API tests for Phase 4B.1 — Idea Analysis.
@@ -470,14 +471,12 @@ describeApi("Phase 4B.1 API end-to-end — idea analysis", () => {
     const idea = await createIdea(owner, projectId);
     const key = crypto.randomUUID();
 
-    // Simulate a persistence failure: revoke INSERT on idea_analyses from authenticated.
-    await admin.query("revoke insert on table public.idea_analyses from authenticated");
-    let failed;
-    try {
-      failed = await analyse(owner, idea.id, { key });
-    } finally {
-      await admin.query("grant insert on table public.idea_analyses to authenticated");
-    }
+    // Simulate a persistence failure for THIS user only (per-user trigger, not a
+    // global REVOKE, which would break other integration test files running in
+    // parallel against the shared local database).
+    const failed = await withIdeaAnalysisInsertFailure(admin, owner.id, () =>
+      analyse(owner, idea.id, { key }),
+    );
     expect(failed.status).toBe(500);
     expect((failed.body as unknown as { error: { code: string } }).error.code).toBe("INTERNAL_ERROR");
     const rows = await admin.query("select count(*)::int as n from public.idea_analyses where idea_id = $1", [idea.id]);
@@ -605,22 +604,26 @@ describeApi("Phase 4B.1 API end-to-end — idea analysis", () => {
     expect((await api(viewer.jar, "GET", `/api/ideas/${idea.id}/analysis`)).status).toBe(200);
     expect((await api(outsider.jar, "GET", `/api/ideas/${idea.id}/analysis`)).status).toBe(404);
 
-    // A viewer acting as the authenticated role cannot insert an analysis row
-    // directly: the RLS insert policy requires editor permission (content:write).
+    // Direct inserts into idea_analyses are refused for every authenticated
+    // client (migration 0037 removed INSERT) — neither a viewer nor the owner
+    // can fabricate an "AI" analysis row without going through the RPC.
     const pgClient = new (await import("pg")).Client({
       connectionString: process.env.TEST_DATABASE_URL ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
     });
     await pgClient.connect();
     try {
-      await pgClient.query("begin");
-      await pgClient.query("set local role authenticated");
-      await pgClient.query("select set_config('request.jwt.claim.sub', $1, true)", [viewer.id]);
-      await expect(
-        pgClient.query(
-          "insert into public.idea_analyses (project_id, idea_id, idea_version_id, created_by, output, prompt_id, prompt_version, model_id) values ($1, $2, $3, $4, '{}'::jsonb, 'idea.analysis', '2.0.0', 'mock/balanced')",
-          [projectId, idea.id, created.body.data.analysis.ideaVersionId, viewer.id],
-        ),
-      ).rejects.toThrow(/row-level security/i);
+      for (const actor of [viewer, owner]) {
+        await pgClient.query("begin");
+        await pgClient.query("set local role authenticated");
+        await pgClient.query("select set_config('request.jwt.claim.sub', $1, true)", [actor.id]);
+        await expect(
+          pgClient.query(
+            "insert into public.idea_analyses (project_id, idea_id, idea_version_id, created_by, output, prompt_id, prompt_version, model_id) values ($1, $2, $3, $4, '{}'::jsonb, 'idea.analysis', '2.0.0', 'mock/balanced')",
+            [projectId, idea.id, created.body.data.analysis.ideaVersionId, actor.id],
+          ),
+        ).rejects.toThrow(/permission denied/i);
+        await pgClient.query("rollback");
+      }
     } finally {
       await pgClient.query("rollback").catch(() => {});
       await pgClient.end();

@@ -113,6 +113,7 @@ export class CookieJar {
 export interface ApiResponse<T = unknown> {
   status: number;
   body: T;
+  headers: Headers;
 }
 
 export interface ApiClient {
@@ -127,12 +128,22 @@ export interface ApiClient {
   stop(): Promise<void>;
 }
 
+function randomTestIp(): string {
+  // Documentation range (TEST-NET-1/2/3) so every server instance gets its own
+  // client-IP rate-limit bucket and parallel/repeated test runs stay isolated.
+  const octet = (): number => 1 + Math.floor(Math.random() * 254);
+  const blocks = ["192.0.2", "198.51.100", "203.0.113"];
+  const block = blocks[Math.floor(Math.random() * blocks.length)]!;
+  return `${block}.${octet()}`;
+}
+
 export async function startApiServer(
   extraEnv: Record<string, string> = {},
   options: { stdio?: "ignore" | "inherit" | "pipe" } = {},
 ): Promise<ApiClient> {
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  const defaultClientIp = randomTestIp();
   const child: ChildProcess = spawn(
     process.execPath,
     ["node_modules/next/dist/bin/next", "start", "-p", String(port), "-H", "127.0.0.1"],
@@ -165,6 +176,9 @@ export async function startApiServer(
     ) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
+        // Isolate the per-IP auth rate-limit bucket per server instance; tests
+        // that exercise IP limits pass their own X-Forwarded-For explicitly.
+        "X-Forwarded-For": defaultClientIp,
         ...extraHeaders,
       };
       const cookie = jar?.header();
@@ -183,7 +197,7 @@ export async function startApiServer(
       } catch {
         parsed = text;
       }
-      return { status: response.status, body: parsed as T };
+      return { status: response.status, body: parsed as T, headers: response.headers };
     },
     async stop() {
       child.kill("SIGTERM");

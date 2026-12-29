@@ -36,8 +36,16 @@ src/prompts/              version-controlled prompts with Zod output schemas
 
 ## Model routing
 
-Task → tier (defaults): `idea_analysis`, `reference_extraction`,
-`concept_generation`, `concept_comparison`, `assistant` → `balanced`.
+Task → tier (defaults): `idea_analysis`, `problem_identification`, `idea_dna`,
+`reference_extraction`, `reference_discovery`, `element_transformation`,
+`concept_generation`, `concept_comparison`, `blueprint_generation`,
+`evaluation_suggestion`, `assistant` → `balanced`.
+Task-specific model overrides: `NEXROUTER_MODEL_IDEA_ANALYSIS`,
+`NEXROUTER_MODEL_PROBLEM_IDENTIFICATION`, `NEXROUTER_MODEL_IDEA_DNA`,
+`NEXROUTER_MODEL_REFERENCE_EXTRACTION`, `NEXROUTER_MODEL_REFERENCE_DISCOVERY`,
+`NEXROUTER_MODEL_ELEMENT_TRANSFORMATION`, `NEXROUTER_MODEL_CONCEPT_GENERATION`,
+`NEXROUTER_MODEL_CONCEPT_COMPARISON`, `NEXROUTER_MODEL_BLUEPRINT_GENERATION`,
+`NEXROUTER_MODEL_EVALUATION_SUGGESTION`, `NEXROUTER_MODEL_ASSISTANT`.
 
 Resolution order for a task:
 1. task override `NEXROUTER_MODEL_<TASK>`
@@ -103,6 +111,19 @@ Limits: `AI_QUOTA_USER_DAILY`, `AI_QUOTA_PROJECT_DAILY`, `AI_QUOTA_CONCURRENT`,
 `AI_MAX_INPUT_CHARS`, `AI_MAX_OUTPUT_TOKENS_{FAST,BALANCED,REASONING}`,
 `AI_CONTEXT_MAX_CHARS`, `AI_REQUEST_DEADLINE_MS`, `AI_RESERVATION_MARGIN_SECONDS`,
 `AI_IDEMPOTENCY_TTL_SECONDS`. Exceeding a quota returns `RATE_LIMITED` (429).
+
+**HTTP request rate limit (Phase P, migration 0036):** in addition to the
+request-count/budget quotas above, every AI-invoking route is protected by a
+database-backed per-session-user sliding-window limit
+(`HTTP_RATE_LIMIT_AI_MAX`, default 60 requests per `HTTP_RATE_LIMIT_AI_WINDOW_SECONDS`,
+default 60 s). The bucket subject is the verified user id derived inside
+`public.consume_http_rate_limit` from `auth.uid()` — the application cannot
+choose or spoof the subject — and the check runs after authentication and
+input validation but before the idempotency claim or any provider work. A
+tripped limit returns `429 RATE_LIMITED` with `Retry-After`. The HTTP limiter
+is complementary: `consume_ai_quota` (request count, concurrency, estimated
+cost) still runs and may independently return 429. Authentication routes have
+separate per-IP and per-account limits (see `docs/api.md`).
 
 ## Monetary budget protection (Phase 4A.6)
 
@@ -218,6 +239,15 @@ assistant citations are validated against the exact source ids included in the
 context; citations to forged or unauthorized ids are removed and counted
 (`validateAssistantCitations`).
 
+The Phase 4E project assistant (`assistant.project`, prompt v2.0.0) is the
+first consumer of `generateWithContext`: the context is built by
+`prepareProjectContext` (RLS-scoped, bounded to `AI_CONTEXT_MAX_CHARS`, each
+item tagged with its `sourceType` and `id`; reference items expose the
+reference's own `source_type` as `referenceSourceType` so the section
+`sourceType = "reference"` is never overwritten). The model must cite only
+keys from the context; the output also carries an explicit
+`confidence{level, rationale}` and `limitations` for uncertainty.
+
 ## Usage logging
 
 `ai_usage_logs` records user, project, feature, task tier, model, prompt id +
@@ -232,3 +262,61 @@ UPDATE/DELETE policies (usage rows are append-only for authenticated users).
 `tests/integration/nexrouter-live.test.ts` runs only when `NEXROUTER_API_KEY`
 and a model ID are configured. Without credentials it is explicitly NOT RUN.
 Set `KARSAVENA_LIVE_AI=1` to make missing credentials a hard failure.
+
+
+## Phase 4C reference intelligence prompts
+
+- `references.element_extraction` **v2.0.0**: extracts elements from
+  user-supplied reference text (or the stored reference summary) only. Every
+  element must carry a verbatim `sourceExcerpt`; the service checks each
+  excerpt against the supplied text after whitespace/case normalization and
+  removes (and counts in `rejectedCount`) any element whose quote is not
+  grounded. Persisted elements are `origin = ai_suggestion`.
+- `references.discovery` **v1.0.0**: proposes research leads (kind of source,
+  search keywords, what to look for, verification steps) only. The output
+  schema has no URL, author or publication fields — the model cannot fabricate
+  a concrete source identity. Leads are stored in `reference_suggestions`, not
+  in `references`; a human must create a real reference with actual source
+  information (optionally linking `sourceSuggestionId`, which marks the
+  reference `origin = ai_suggestion` and pending until explicit approval).
+- `references.transformation_opportunity` **v1.0.0**: proposes how one
+  extracted element might be adapted, keeping the original source
+  characteristic, the proposed transformation (AI suggestion) and a possible
+  resulting concept direction distinct. Nothing is created as a concept and
+  nothing is auto-approved.
+
+
+## Phase 7 blueprint narrative prompt
+
+- `blueprints.generation` **v1.0.0**: writes the narrative blueprint
+  (executive summary, value proposition, functional overview, technical
+  considerations, risks, assumptions, unresolved questions, next steps)
+  strictly grounded in the deterministic project snapshot. The snapshot
+  carries an explicit `missing` list of sections with no recorded data and the
+  prompt instructs the model to say so instead of speculating. The step
+  requires an `Idempotency-Key` (scope `blueprint_generation`) and records
+  usage under `feature_name = 'blueprint_generation'`.
+
+
+## Phase R3 AI evaluation suggestion prompt
+
+- `evaluations.suggestion` **v1.0.0**: proposes qualitative evaluation
+  suggestions (feasibility, risk, sustainability, improvement…) for one concept
+  from the stored concept, its idea, defined criteria and a classified summary
+  of recorded evaluations/evidence. Output carries assumptions, limitations,
+  questions to validate, confidence with rationale and provenance; it never
+  produces scores, measurements, evidence or verified results. Persisted rows
+  are `data_classification = 'ai_prediction'` with `source_model` set and are
+  immutable. Requires an `Idempotency-Key` (scope `evaluation_suggestion`);
+  usage is logged under `feature_name = 'evaluation_suggestion'`.
+
+
+## Concept generation prompt v3.0.0 (approval-integrity follow-up)
+
+`concepts.generation` **v3.0.0** adds an optional problem-identification
+analysis (`problemAnalysisId`, an unreviewed or accepted run of the same idea)
+to the untrusted input block alongside Idea DNA and extracted elements. The
+service refuses `rejected` / `revised` analyses (`422`) for both
+problem-identification and DNA inputs, and accepts AI-extracted elements only
+after human approval (`origin = 'ai_suggestion'` requires `approvedBy`).
+Rejected/revised runs are never supplied to the model.

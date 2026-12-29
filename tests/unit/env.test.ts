@@ -102,3 +102,57 @@ describe("environment validation", () => {
     expect(env.NEXROUTER_MODEL).toBe("test-model");
   });
 });
+
+describe("environment validation — blank env placeholders", () => {
+  const original = { ...process.env };
+
+  beforeEach(() => {
+    resetServerEnvCache();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    resetServerEnvCache();
+  });
+
+  it("treats blank (KEY=) optional variables as unset, applying defaults instead of failing", () => {
+    // Simulates copying .env.example verbatim: every optional key is "".
+    for (const key of [
+      "SUPABASE_SERVICE_ROLE_KEY",
+      "NEXROUTER_API_KEY",
+      "NEXROUTER_MODEL",
+      "NEXROUTER_MODEL_FAST",
+      "NEXROUTER_MODEL_BALANCED",
+      "NEXROUTER_MODEL_REASONING",
+      "NEXROUTER_FALLBACK_MODEL",
+      "NEXROUTER_MODEL_CAPABILITIES",
+      "NEXROUTER_PRICING",
+      "HTTP_RATE_LIMIT_PEPPER",
+      "HTTP_RATE_LIMIT_AI_MAX",
+      "HTTP_RATE_LIMIT_AUTH_IP_MAX",
+    ]) {
+      process.env[key] = "";
+    }
+    process.env.NEXT_PUBLIC_SUPABASE_URL = VALID_ENV.NEXT_PUBLIC_SUPABASE_URL;
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = VALID_ENV.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    process.env.NEXROUTER_BASE_URL = "";
+    process.env.NEXROUTER_TIMEOUT_MS = "";
+    process.env.AI_QUOTA_USER_DAILY = "";
+
+    const env = getServerEnv();
+    expect(env.SUPABASE_SERVICE_ROLE_KEY).toBeUndefined();
+    expect(env.NEXROUTER_API_KEY).toBeUndefined();
+    expect(env.NEXROUTER_MODEL).toBeUndefined();
+    expect(env.NEXROUTER_BASE_URL).toBe("https://api.nexrouter.ai/v1");
+    expect(env.NEXROUTER_TIMEOUT_MS).toBe(60000);
+    expect(env.HTTP_RATE_LIMIT_AI_MAX).toBe(60);
+    expect(env.AI_QUOTA_USER_DAILY).toBe(50);
+  });
+
+  it("still rejects a non-empty invalid value (blank filtering is not a relaxation)", () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = VALID_ENV.NEXT_PUBLIC_SUPABASE_URL;
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = VALID_ENV.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    process.env.NEXROUTER_TIMEOUT_MS = "not-a-number";
+    expect(() => getServerEnv()).toThrow(EnvironmentValidationError);
+  });
+});

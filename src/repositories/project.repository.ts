@@ -5,6 +5,8 @@ import type { Project, ProjectWithRole } from "@/types/project";
 import type { ListProjectsQuery } from "@/schemas/project.schema";
 import type { ProjectRole } from "@/lib/auth/roles";
 import { databaseError } from "@/lib/errors/database";
+import { executePagedQuery } from "@/lib/api/paged-query";
+
 
 const PROJECT_COLUMNS =
   "id, owner_id, name, description, status, created_at, updated_at" as const;
@@ -63,9 +65,6 @@ export async function listProjectsForUser(
   userId: string,
   query: ListProjectsQuery,
 ): Promise<{ projects: ProjectWithRole[]; total: number }> {
-  const from = (query.page - 1) * query.pageSize;
-  const to = from + query.pageSize - 1;
-
   let request = supabase
     .from("projects")
     .select(
@@ -78,13 +77,14 @@ export async function listProjectsForUser(
     request = request.eq("status", query.status);
   }
 
-  const { data, error, count } = await request
-    .order(query.sort, { ascending: query.order === "asc" })
-    .range(from, to);
+  const { rows, total } = await executePagedQuery<ProjectWithMembershipRow>(
+    request.order(query.sort, { ascending: query.order === "asc" }),
+    query.page,
+    query.pageSize,
+    "projects.list",
+  );
 
-  if (error) throw databaseError("projects.list", error);
-
-  const projects = ((data ?? []) as ProjectWithMembershipRow[]).map((row) => {
+  const projects = rows.map((row) => {
     const membership = row.project_members[0];
     return {
       ...mapProject(row),
@@ -92,7 +92,7 @@ export async function listProjectsForUser(
     };
   });
 
-  return { projects, total: count ?? 0 };
+  return { projects, total };
 }
 
 export async function updateProjectById(

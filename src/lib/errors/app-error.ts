@@ -38,19 +38,22 @@ export class AppError extends Error {
   public readonly status: number;
   /** Safe, non-sensitive details that may be shown to the client. */
   public readonly details?: unknown;
+  /** Optional safe HTTP response headers (e.g. Retry-After on 429). */
+  public readonly headers?: Record<string, string>;
   /** Internal-only context; never serialized to the client. */
   public override readonly cause?: unknown;
 
   constructor(
     code: ErrorCode,
     message: string,
-    options?: { details?: unknown; cause?: unknown },
+    options?: { details?: unknown; cause?: unknown; headers?: Record<string, string> },
   ) {
     super(message);
     this.name = "AppError";
     this.code = code;
     this.status = STATUS_BY_CODE[code];
     this.details = options?.details;
+    this.headers = options?.headers;
     this.cause = options?.cause;
   }
 }
@@ -103,6 +106,7 @@ export function toErrorResponse(error: unknown): {
   status: number;
   body: ErrorResponseBody;
   logError: unknown;
+  headers?: Record<string, string>;
 } {
   if (isAppError(error)) {
     return {
@@ -115,6 +119,7 @@ export function toErrorResponse(error: unknown): {
         },
       },
       logError: error.cause ?? error,
+      ...(error.headers ? { headers: error.headers } : {}),
     };
   }
 

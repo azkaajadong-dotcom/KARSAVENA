@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { pageParamSchema, pageSizeParamSchema } from "@/lib/api/pagination";
 import { textSchema } from "@/schemas/common.schema";
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "@/schemas/project.schema";
 
 /**
  * Extracted element schemas. Fields mirror public.extracted_elements exactly.
@@ -48,16 +48,27 @@ export const updateExtractedElementSchema = z
 
 export const listElementsQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_PAGE_SIZE)
-      .default(DEFAULT_PAGE_SIZE),
+    page: pageParamSchema,
+    pageSize: pageSizeParamSchema,
     elementType: z.string().trim().min(1).max(60).optional(),
     sort: z.enum(ELEMENT_SORT_FIELDS).default("created_at"),
     order: z.enum(["asc", "desc"]).default("asc"),
+  })
+  .strict();
+
+export const listProjectElementsQuerySchema = z
+  .object({
+    page: pageParamSchema,
+    pageSize: pageSizeParamSchema,
+    elementType: z.string().trim().min(1).max(60).optional(),
+    origin: z.enum(["human", "ai_suggestion"]).optional(),
+    /** Only elements usable for concept generation: human-created or
+     * human-approved AI-extracted elements. */
+    usableOnly: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((value) => value === "true"),
+    order: z.enum(["asc", "desc"]).default("desc"),
   })
   .strict();
 
@@ -68,3 +79,4 @@ export type UpdateExtractedElementInput = z.infer<
   typeof updateExtractedElementSchema
 >;
 export type ListElementsQuery = z.infer<typeof listElementsQuerySchema>;
+export type ListProjectElementsQuery = z.infer<typeof listProjectElementsQuerySchema>;

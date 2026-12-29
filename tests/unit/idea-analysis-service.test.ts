@@ -116,6 +116,7 @@ const storedAnalysis: IdeaAnalysis = {
   modelId: "vendor/model-a",
   requestGroupId: "group-1",
   corrected: false,
+  validationStatus: "schema_validated",
   reviewStatus: "unreviewed",
   reviewedBy: null,
   reviewedAt: null,

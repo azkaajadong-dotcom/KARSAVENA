@@ -4,9 +4,11 @@ import type { Tables, TablesInsert, TablesUpdate } from "@/types/database";
 import type { Reference } from "@/types/reference";
 import type { ListReferencesQuery } from "@/schemas/reference.schema";
 import { databaseError } from "@/lib/errors/database";
+import { executePagedQuery } from "@/lib/api/paged-query";
+
 
 const REFERENCE_COLUMNS =
-  "id, project_id, idea_id, created_by, title, source_type, source_url, author, publication, published_at, summary, relevance_explanation, status, origin, approved_by, approved_at, created_at, updated_at" as const;
+  "id, project_id, idea_id, created_by, title, source_type, source_url, author, publication, published_at, summary, relevance_explanation, status, origin, source_suggestion_id, approved_by, approved_at, created_at, updated_at" as const;
 
 function mapReference(row: Tables<"references">): Reference {
   return {
@@ -24,6 +26,7 @@ function mapReference(row: Tables<"references">): Reference {
     relevanceExplanation: row.relevance_explanation,
     status: row.status,
     origin: row.origin,
+    sourceSuggestionId: row.source_suggestion_id,
     approvedBy: row.approved_by,
     approvedAt: row.approved_at,
     createdAt: row.created_at,
@@ -46,10 +49,13 @@ export async function insertReference(
     | "published_at"
     | "summary"
     | "relevance_explanation"
+    | "source_suggestion_id"
+    | "origin"
   >,
 ): Promise<Reference> {
-  // status defaults to 'suggested' and origin to 'human' in the database;
-  // approval metadata is never set on creation.
+  // status defaults to 'suggested' in the database; approval metadata is
+  // never set on creation. origin is 'human' unless the caller classifies a
+  // human-created reference that came from an AI suggestion lead.
   const { data, error } = await supabase
     .from("references")
     .insert(input)
@@ -79,9 +85,6 @@ export async function listReferencesForProject(
   projectId: string,
   query: ListReferencesQuery,
 ): Promise<{ references: Reference[]; total: number }> {
-  const from = (query.page - 1) * query.pageSize;
-  const to = from + query.pageSize - 1;
-
   let request = supabase
     .from("references")
     .select(REFERENCE_COLUMNS, { count: "exact" })
@@ -90,12 +93,13 @@ export async function listReferencesForProject(
   if (query.status) request = request.eq("status", query.status);
   if (query.ideaId) request = request.eq("idea_id", query.ideaId);
 
-  const { data, error, count } = await request
-    .order(query.sort, { ascending: query.order === "asc" })
-    .range(from, to);
-
-  if (error) throw databaseError("references.list", error);
-  return { references: (data ?? []).map(mapReference), total: count ?? 0 };
+  const { rows, total } = await executePagedQuery<Tables<"references">>(
+    request.order(query.sort, { ascending: query.order === "asc" }),
+    query.page,
+    query.pageSize,
+    "references.list",
+  );
+  return { references: rows.map(mapReference), total };
 }
 
 export async function updateReferenceById(

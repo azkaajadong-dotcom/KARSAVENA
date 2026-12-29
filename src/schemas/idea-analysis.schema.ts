@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { pageParamSchema, pageSizeParamSchema } from "@/lib/api/pagination";
 import { uuidSchema } from "@/schemas/common.schema";
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "@/schemas/project.schema";
 
 /**
  * Request schemas for the Idea Analysis endpoint.
@@ -30,13 +30,8 @@ export const analyseIdeaBodySchema = z
 
 export const listIdeaAnalysesQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_PAGE_SIZE)
-      .default(DEFAULT_PAGE_SIZE),
+    page: pageParamSchema,
+    pageSize: pageSizeParamSchema,
     order: z.enum(["asc", "desc"]).default("desc"),
   })
   .strict();

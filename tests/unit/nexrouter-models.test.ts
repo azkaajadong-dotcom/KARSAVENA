@@ -21,9 +21,15 @@ const MODEL_ENV_KEYS = [
   "NEXROUTER_MODEL_ECONOMY",
   "NEXROUTER_MODEL_STANDARD",
   "NEXROUTER_MODEL_IDEA_ANALYSIS",
+  "NEXROUTER_MODEL_PROBLEM_IDENTIFICATION",
+  "NEXROUTER_MODEL_IDEA_DNA",
   "NEXROUTER_MODEL_REFERENCE_EXTRACTION",
+  "NEXROUTER_MODEL_REFERENCE_DISCOVERY",
+  "NEXROUTER_MODEL_ELEMENT_TRANSFORMATION",
   "NEXROUTER_MODEL_CONCEPT_GENERATION",
   "NEXROUTER_MODEL_CONCEPT_COMPARISON",
+  "NEXROUTER_MODEL_BLUEPRINT_GENERATION",
+  "NEXROUTER_MODEL_EVALUATION_SUGGESTION",
   "NEXROUTER_MODEL_ASSISTANT",
   "NEXROUTER_FALLBACK_MODEL",
   "NEXROUTER_MODEL_CAPABILITIES",
@@ -47,9 +53,15 @@ describe("model registry and task routing", () => {
 
   it("maps tasks to tiers", () => {
     expect(TASK_TIER_MAP.idea_analysis).toBe("balanced");
+    expect(TASK_TIER_MAP.problem_identification).toBe("balanced");
+    expect(TASK_TIER_MAP.idea_dna).toBe("balanced");
     expect(TASK_TIER_MAP.reference_extraction).toBe("balanced");
+    expect(TASK_TIER_MAP.reference_discovery).toBe("balanced");
+    expect(TASK_TIER_MAP.element_transformation).toBe("balanced");
     expect(TASK_TIER_MAP.concept_generation).toBe("balanced");
     expect(TASK_TIER_MAP.concept_comparison).toBe("balanced");
+    expect(TASK_TIER_MAP.blueprint_generation).toBe("balanced");
+    expect(TASK_TIER_MAP.evaluation_suggestion).toBe("balanced");
     expect(TASK_TIER_MAP.assistant).toBe("balanced");
   });
 
@@ -60,7 +72,11 @@ describe("model registry and task routing", () => {
   it("resolves task override before tier model", () => {
     process.env.NEXROUTER_MODEL_BALANCED = "tier/balanced";
     process.env.NEXROUTER_MODEL_IDEA_ANALYSIS = "task/idea";
+    process.env.NEXROUTER_MODEL_PROBLEM_IDENTIFICATION = "task/problem";
+    process.env.NEXROUTER_MODEL_IDEA_DNA = "task/dna";
     expect(resolveModelForTask("idea_analysis").modelId).toBe("task/idea");
+    expect(resolveModelForTask("problem_identification").modelId).toBe("task/problem");
+    expect(resolveModelForTask("idea_dna").modelId).toBe("task/dna");
     expect(resolveModelForTask("concept_generation").modelId).toBe("tier/balanced");
   });
 

@@ -162,7 +162,9 @@ export async function prepareProjectContext(
       items: references.map((r) => ({
         id: r.id,
         title: r.title,
-        sourceType: r.source_type,
+        // Keep the section's sourceType ("reference") for citation matching;
+        // the reference's own source_type is exposed under a distinct field.
+        referenceSourceType: r.source_type,
         sourceUrl: r.source_url,
         author: r.author,
         publication: r.publication,

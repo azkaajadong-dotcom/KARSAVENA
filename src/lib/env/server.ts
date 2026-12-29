@@ -31,9 +31,15 @@ const serverEnvSchema = z.object({
   NEXROUTER_MODEL_REASONING: z.string().min(1).optional(),
   // Optional task-specific overrides.
   NEXROUTER_MODEL_IDEA_ANALYSIS: z.string().min(1).optional(),
+  NEXROUTER_MODEL_PROBLEM_IDENTIFICATION: z.string().min(1).optional(),
+  NEXROUTER_MODEL_IDEA_DNA: z.string().min(1).optional(),
   NEXROUTER_MODEL_REFERENCE_EXTRACTION: z.string().min(1).optional(),
+  NEXROUTER_MODEL_REFERENCE_DISCOVERY: z.string().min(1).optional(),
+  NEXROUTER_MODEL_ELEMENT_TRANSFORMATION: z.string().min(1).optional(),
   NEXROUTER_MODEL_CONCEPT_GENERATION: z.string().min(1).optional(),
   NEXROUTER_MODEL_CONCEPT_COMPARISON: z.string().min(1).optional(),
+  NEXROUTER_MODEL_BLUEPRINT_GENERATION: z.string().min(1).optional(),
+  NEXROUTER_MODEL_EVALUATION_SUGGESTION: z.string().min(1).optional(),
   NEXROUTER_MODEL_ASSISTANT: z.string().min(1).optional(),
   // Optional explicit fallback model (only used when configured).
   NEXROUTER_FALLBACK_MODEL: z.string().min(1).optional(),
@@ -66,6 +72,22 @@ const serverEnvSchema = z.object({
   AI_MAX_OUTPUT_TOKENS_BALANCED: z.coerce.number().int().positive().default(2048),
   AI_MAX_OUTPUT_TOKENS_REASONING: z.coerce.number().int().positive().default(4096),
   AI_CONTEXT_MAX_CHARS: z.coerce.number().int().positive().default(20000),
+
+  // --- HTTP rate limiting (Phase P) ---------------------------------------
+  // Database-backed sliding-window limits for sensitive auth and AI routes.
+  // Auth account buckets are keyed per (client IP, email, action); the IP
+  // ceiling combines login + register per client IP; AI buckets are keyed by
+  // the verified session user in the database.
+  HTTP_RATE_LIMIT_AUTH_ACCOUNT_MAX: z.coerce.number().int().positive().default(10),
+  HTTP_RATE_LIMIT_AUTH_ACCOUNT_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
+  HTTP_RATE_LIMIT_AUTH_IP_MAX: z.coerce.number().int().positive().default(300),
+  HTTP_RATE_LIMIT_AUTH_IP_WINDOW_SECONDS: z.coerce.number().int().positive().default(900),
+  HTTP_RATE_LIMIT_AI_MAX: z.coerce.number().int().positive().default(60),
+  HTTP_RATE_LIMIT_AI_WINDOW_SECONDS: z.coerce.number().int().positive().default(60),
+  // Optional server-only secret used to HMAC rate-limit subjects. When unset,
+  // SUPABASE_SERVICE_ROLE_KEY (if configured) is used; without either, the
+  // digest is unkeyed (still non-reversible, but offline-computable).
+  HTTP_RATE_LIMIT_PEPPER: z.string().min(1).optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -90,9 +112,15 @@ const SERVER_ENV_KEYS = [
   "NEXROUTER_MODEL_BALANCED",
   "NEXROUTER_MODEL_REASONING",
   "NEXROUTER_MODEL_IDEA_ANALYSIS",
+  "NEXROUTER_MODEL_PROBLEM_IDENTIFICATION",
+  "NEXROUTER_MODEL_IDEA_DNA",
   "NEXROUTER_MODEL_REFERENCE_EXTRACTION",
+  "NEXROUTER_MODEL_REFERENCE_DISCOVERY",
+  "NEXROUTER_MODEL_ELEMENT_TRANSFORMATION",
   "NEXROUTER_MODEL_CONCEPT_GENERATION",
   "NEXROUTER_MODEL_CONCEPT_COMPARISON",
+  "NEXROUTER_MODEL_BLUEPRINT_GENERATION",
+  "NEXROUTER_MODEL_EVALUATION_SUGGESTION",
   "NEXROUTER_MODEL_ASSISTANT",
   "NEXROUTER_FALLBACK_MODEL",
   "NEXROUTER_MODEL_CAPABILITIES",
@@ -112,6 +140,13 @@ const SERVER_ENV_KEYS = [
   "AI_MAX_OUTPUT_TOKENS_BALANCED",
   "AI_MAX_OUTPUT_TOKENS_REASONING",
   "AI_CONTEXT_MAX_CHARS",
+  "HTTP_RATE_LIMIT_AUTH_ACCOUNT_MAX",
+  "HTTP_RATE_LIMIT_AUTH_ACCOUNT_WINDOW_SECONDS",
+  "HTTP_RATE_LIMIT_AUTH_IP_MAX",
+  "HTTP_RATE_LIMIT_AUTH_IP_WINDOW_SECONDS",
+  "HTTP_RATE_LIMIT_AI_MAX",
+  "HTTP_RATE_LIMIT_AI_WINDOW_SECONDS",
+  "HTTP_RATE_LIMIT_PEPPER",
 ] as const;
 
 /**
@@ -127,7 +162,13 @@ export function getServerEnv(): ServerEnv {
 
   const raw: Record<string, string | undefined> = {};
   for (const key of SERVER_ENV_KEYS) {
-    raw[key] = process.env[key];
+    const value = process.env[key];
+    // `.env.example` (and common deployment UIs) represent an unset optional
+    // variable as an empty string ("KEY="). Freshly copied env files therefore
+    // contain blank values for every optional key. Treat blank/whitespace as
+    // unset so defaults apply instead of failing validation at request time —
+    // while any non-empty invalid value still fails fast.
+    raw[key] = typeof value === "string" && value.trim() === "" ? undefined : value;
   }
 
   const parsed = serverEnvSchema.safeParse(raw);

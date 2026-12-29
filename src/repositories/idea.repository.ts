@@ -4,6 +4,8 @@ import type { Tables, TablesInsert, TablesUpdate } from "@/types/database";
 import type { Idea } from "@/types/idea";
 import type { ListIdeasQuery } from "@/schemas/idea.schema";
 import { databaseError } from "@/lib/errors/database";
+import { executePagedQuery } from "@/lib/api/paged-query";
+
 
 const IDEA_COLUMNS =
   "id, project_id, created_by, title, raw_idea, problem_description, target_users, status, current_version, analysis, analysis_model, analysis_prompt_version, analysis_generated_at, created_at, updated_at" as const;
@@ -70,9 +72,6 @@ export async function listIdeasForProject(
   projectId: string,
   query: ListIdeasQuery,
 ): Promise<{ ideas: Idea[]; total: number }> {
-  const from = (query.page - 1) * query.pageSize;
-  const to = from + query.pageSize - 1;
-
   let request = supabase
     .from("ideas")
     .select(IDEA_COLUMNS, { count: "exact" })
@@ -82,12 +81,13 @@ export async function listIdeasForProject(
     request = request.eq("status", query.status);
   }
 
-  const { data, error, count } = await request
-    .order(query.sort, { ascending: query.order === "asc" })
-    .range(from, to);
-
-  if (error) throw databaseError("ideas.list", error);
-  return { ideas: (data ?? []).map(mapIdea), total: count ?? 0 };
+  const { rows, total } = await executePagedQuery<Tables<"ideas">>(
+    request.order(query.sort, { ascending: query.order === "asc" }),
+    query.page,
+    query.pageSize,
+    "ideas.list",
+  );
+  return { ideas: rows.map(mapIdea), total };
 }
 
 export async function updateIdeaById(

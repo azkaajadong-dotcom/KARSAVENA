@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { pageParamSchema, pageSizeParamSchema } from "@/lib/api/pagination";
 import { uuidSchema, textSchema, httpUrlSchema } from "@/schemas/common.schema";
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "@/schemas/project.schema";
 
 /**
  * Reference schemas. Fields mirror public.references exactly.
@@ -48,6 +48,8 @@ export const createReferenceSchema = z
     summary: optionalText(5000, "Summary"),
     relevanceExplanation: optionalText(3000, "Relevance explanation"),
     ideaId: uuidSchema.nullable().optional(),
+    /** Optional AI suggestion lead this human-created reference comes from. */
+    sourceSuggestionId: uuidSchema.nullable().optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -83,13 +85,8 @@ export const updateReferenceSchema = z
 
 export const listReferencesQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_PAGE_SIZE)
-      .default(DEFAULT_PAGE_SIZE),
+    page: pageParamSchema,
+    pageSize: pageSizeParamSchema,
     status: z.enum(REFERENCE_STATUSES).optional(),
     ideaId: uuidSchema.optional(),
     sort: z.enum(REFERENCE_SORT_FIELDS).default("created_at"),

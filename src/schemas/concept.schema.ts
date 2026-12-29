@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { pageParamSchema, pageSizeParamSchema } from "@/lib/api/pagination";
 import { uuidSchema, textSchema } from "@/schemas/common.schema";
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "@/schemas/project.schema";
 
 /**
  * Concept schemas. Fields mirror public.concepts exactly.
@@ -63,13 +63,8 @@ export const updateConceptSchema = z
 
 export const listConceptsQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_PAGE_SIZE)
-      .default(DEFAULT_PAGE_SIZE),
+    page: pageParamSchema,
+    pageSize: pageSizeParamSchema,
     status: z.enum(CONCEPT_STATUSES).optional(),
     sort: z.enum(CONCEPT_SORT_FIELDS).default("created_at"),
     order: z.enum(["asc", "desc"]).default("desc"),
